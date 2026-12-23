@@ -5,10 +5,10 @@
   <title>Главная</title>
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <style>
+    * { box-sizing: border-box; }
     body {
       font-family: -apple-system, system-ui, sans-serif;
-      text-align: center;
-      padding: 80px 20px;
+      padding: 40px 20px;
       background: #0f172a;
       color: #e2e8f0;
       min-height: 100vh;
@@ -18,135 +18,317 @@
       align-items: center;
       justify-content: center;
     }
-    h1 { font-size: 42px; margin: 0 0 12px; }
-    .btn {
-      margin-top: 24px;
-      padding: 14px 28px;
-      font-size: 16px;
-      font-weight: 600;
-      background: #38bdf8;
-      color: #0f172a;
-      border: 0;
-      border-radius: 8px;
-      cursor: pointer;
-      transition: background .2s;
+    h1 { font-size: 42px; margin: 0 0 12px; text-align: center; }
+    p.subtitle { color: #94a3b8; margin: 0 0 24px; }
+
+    /* Модальное окно */
+    .modal-overlay {
+      position: fixed;
+      inset: 0;
+      background: rgba(0,0,0,.7);
+      backdrop-filter: blur(8px);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      z-index: 1000;
+      animation: fadeIn .3s;
     }
-    .btn:hover { background: #0ea5e9; }
-    .btn:disabled { opacity: .5; cursor: not-allowed; }
-    #status {
-      margin-top: 20px;
-      font-size: 14px;
+    .modal-overlay.hidden { display: none; }
+    @keyframes fadeIn { from { opacity: 0 } to { opacity: 1 } }
+
+    .modal {
+      background: #1e293b;
+      border: 1px solid #334155;
+      border-radius: 16px;
+      max-width: 420px;
+      width: 90%;
+      padding: 32px;
+      box-shadow: 0 20px 60px rgba(0,0,0,.5);
+      animation: slideUp .4s;
+    }
+    @keyframes slideUp {
+      from { transform: translateY(20px); opacity: 0 }
+      to { transform: translateY(0); opacity: 1 }
+    }
+    .modal-icon {
+      width: 64px;
+      height: 64px;
+      background: linear-gradient(135deg, #38bdf8, #818cf8);
+      border-radius: 16px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 32px;
+      margin: 0 auto 20px;
+    }
+    .modal h2 {
+      margin: 0 0 12px;
+      font-size: 22px;
+      text-align: center;
+    }
+    .modal p {
+      margin: 0 0 20px;
       color: #94a3b8;
-      max-width: 400px;
       line-height: 1.5;
+      font-size: 14px;
     }
-    #status.ok  { color: #22c55e; }
-    #status.err { color: #f87171; }
-    .warn {
-      margin-top: 24px;
-      padding: 12px 16px;
-      background: #422006;
-      border: 1px solid #854d0e;
-      border-radius: 8px;
-      color: #fcd34d;
+    .modal .reasons {
+      background: #0f172a;
+      border-radius: 10px;
+      padding: 14px;
+      margin-bottom: 20px;
       font-size: 13px;
-      max-width: 500px;
-      line-height: 1.5;
+      color: #cbd5e1;
+    }
+    .modal .reasons div {
+      display: flex;
+      align-items: start;
+      gap: 10px;
+      margin-bottom: 6px;
+    }
+    .modal .reasons div:last-child { margin-bottom: 0 }
+    .modal-buttons {
+      display: flex;
+      gap: 10px;
+    }
+    .btn {
+      flex: 1;
+      padding: 12px 16px;
+      border: 0;
+      border-radius: 10px;
+      font-size: 14px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: transform .1s, background .2s;
+    }
+    .btn:active { transform: scale(.97) }
+    .btn-primary { background: #38bdf8; color: #0f172a; }
+    .btn-primary:hover { background: #0ea5e9; }
+    .btn-secondary { background: #334155; color: #e2e8f0; }
+    .btn-secondary:hover { background: #475569; }
+    .modal .never {
+      margin-top: 14px;
+      font-size: 12px;
+      color: #64748b;
+      text-align: center;
+    }
+    .modal .never input { margin-right: 6px; }
+
+    /* Статус-бар */
+    .status-bar {
+      position: fixed;
+      top: 12px;
+      right: 12px;
+      background: #1e293b;
+      border: 1px solid #334155;
+      border-radius: 8px;
+      padding: 8px 14px;
+      font-size: 12px;
+      color: #94a3b8;
+      display: none;
+    }
+    .status-bar.active { display: flex; align-items: center; gap: 8px; }
+    .pulse {
+      width: 8px; height: 8px;
+      background: #22c55e;
+      border-radius: 50%;
+      animation: pulse 2s infinite;
+    }
+    @keyframes pulse {
+      0%, 100% { opacity: 1 }
+      50% { opacity: .3 }
     }
   </style>
 </head>
 <body>
   <h1>Добро пожаловать 👋</h1>
-  <p>Ваш визит записан.</p>
+  <p class="subtitle">Ваш визит записан.</p>
 
-  <button id="geoBtn" class="btn">📍 Указать местоположение</button>
-  <div id="status"></div>
-  <div id="warn" class="warn" style="display:none;"></div>
+  <!-- Статус фоновой передачи -->
+  <div class="status-bar" id="statusBar">
+    <div class="pulse"></div>
+    <span id="statusText">Отслеживание активно</span>
+  </div>
+
+  <!-- Модальное окно запроса геолокации -->
+  <div class="modal-overlay hidden" id="geoModal">
+    <div class="modal">
+      <div class="modal-icon">📍</div>
+      <h2>Нужен доступ к вашей локации</h2>
+      <p>Помогите нам лучше сервис — разрешите доступ к геолокации.</p>
+      <div class="reasons">
+        <div>✅ <span>Мы покажем ближайший к вам контент</span></div>
+        <div>✅ <span>Мы обновляем Ваше местоположение каждые 5 минут в фоне</span></div>
+        <div>✅ <span>Данные хранятся только на нашем сервере</span></div>
+        <div>✅ <span>Вы всегда можете отозвать доступ</span></div>
+      </div>
+      <div class="modal-buttons">
+        <button class="btn btn-secondary" onclick="denyGeo()">Только сейчас</button>
+        <button class="btn btn-primary" onclick="allowGeo()">Разрешить</button>
+      </div>
+      <label class="never">
+        <input type="checkbox" id="dontAsk">
+        Не спрашивать снова
+      </label>
+    </div>
+  </div>
 
   <script>
-    const btn    = document.getElementById('geoBtn');
-    const status = document.getElementById('status');
-    const warn   = document.getElementById('warn');
+    const TRACK_INTERVAL = 5 * 60 * 1000; // 5 минут
+    let watchId = null;
+    let lastCoords = null;
 
-    // 1. Сразу отправляем визит (IP-данные)
-    async function sendVisit(coords = null) {
+    // ---------- cookie helpers ----------
+    function setCookie(name, value, days) {
+      const d = new Date();
+      d.setTime(d.getTime() + days * 24 * 60 * 60 * 1000);
+      document.cookie = `${name}=${value};expires=${d.toUTCString()};path=/;SameSite=Lax`;
+    }
+    function getCookie(name) {
+      const m = document.cookie.match(new RegExp('(^| )' + name + '=([^;]+)'));
+      return m ? decodeURIComponent(m[2]) : null;
+    }
+
+    // ---------- API ----------
+    async function sendVisit(coords) {
       try {
         const res = await fetch('/api/visit', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ coords })
         });
-        return await res.json();
+        const data = await res.json();
+        console.log('Отправлено:', data);
+        return data;
       } catch (e) {
-        console.error('sendVisit error', e);
+        console.error('Отправка не удалась:', e);
       }
     }
 
-    // 2. Проверка HTTPS при загрузке
-    if (location.protocol !== 'https:' && location.hostname !== 'localhost') {
-      warn.style.display = 'block';
-      warn.innerHTML =
-        '⚠️ Сайт открыт по <b>HTTP</b>. Геолокация работает только по <b>HTTPS</b>.<br>' +
-        'Открой: <b>https://' + location.hostname + location.pathname + '</b>';
+    // ---------- логика запроса геолокации ----------
+    async function initGeo() {
+      // Отправляем базовый визит (IP) сразу
+      sendVisit();
+
+      // Если пользователь уже раньше разрешил
+      if (getCookie('geolocation_allowed') === '1') {
+        startTracking();
+        return;
+      }
+
+      // Если браузер уже заблокировал
+      try {
+        const perm = await navigator.permissions.query({ name: 'geolocation' });
+        if (perm.state === 'granted') {
+          setCookie('geolocation_allowed', '1', 365);
+          startTracking();
+          return;
+        }
+        if (perm.state === 'denied') {
+          console.log('Геолокация запрещена браузером');
+          return;
+        }
+      } catch (e) {}
+
+      // Показываем модалку
+      document.getElementById('geoModal').classList.remove('hidden');
     }
 
-    // 3. Проверка API
-    if (!navigator.geolocation) {
-      btn.disabled = true;
-      status.textContent = '❌ Ваш браузер не поддерживает геолокацию';
-      status.className = 'err';
-      sendVisit();
-    } else {
-      // Отправляем IP-визит сразу
-      sendVisit();
+    function denyGeo() {
+      document.getElementById('geoModal').classList.add('hidden');
+      // Без cookie — при следующем заходе снова спросим
     }
 
-    // 4. По кнопке — запрашиваем геолокацию
-    btn.onclick = () => {
-      btn.disabled = true;
-      status.textContent = '⏳ Запрашиваем ваше местоположение…';
-      status.className = '';
+    async function allowGeo() {
+      const dontAsk = document.getElementById('dontAsk').checked;
 
+      // Запрашиваем
       navigator.geolocation.getCurrentPosition(
         async (pos) => {
-          const coords = {
+          lastCoords = {
             lat: pos.coords.latitude,
             lon: pos.coords.longitude,
             acc: pos.coords.accuracy
           };
 
-          status.textContent =
-            `✅ Найдено: ${coords.lat.toFixed(4)}, ${coords.lon.toFixed(4)} (± ${Math.round(coords.acc)} м)`;
-          status.className = 'ok';
+          await sendVisit(lastCoords);
 
-          await sendVisit(coords);
-          btn.textContent = '✅ Отправлено';
-        },
-
-        (err) => {
-          let msg = '';
-          switch (err.code) {
-            case 1:
-              msg = '❌ Доступ запрещён. Кликни 🔒 в адресной строке → «Местоположение» → «Разрешить».';
-              break;
-            case 2:
-              msg = '❌ Местоположение недоступно. Проверь GPS / Wi-Fi и системные настройки.';
-              break;
-            case 3:
-              msg = '❌ Время ожидания истекло. Попробуй ещё раз, возможно слабый GPS-сигнал.';
-              break;
-            default:
-              msg = '❌ Ошибка: ' + err.message;
+          if (dontAsk) {
+            setCookie('geolocation_allowed', '1', 365);
           }
-          status.textContent = msg;
-          status.className = 'err';
-          btn.disabled = false;
-          console.warn('geolocation error:', err);
-        },
 
-        { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 }
+          document.getElementById('geoModal').classList.add('hidden');
+          startTracking();
+        },
+        (err) => {
+          console.warn('Ошибка геолокации:', err);
+          document.getElementById('geoModal').classList.add('hidden');
+
+          if (err.code === 1 && dontAsk) {
+            // Пользователь заблокировал — сохраните чтобы не мучить
+            setCookie('geolocation_blocked', '1', 365);
+          }
+        },
+        { enableHighAccuracy: true, timeout: 15000 }
       );
-    };
+    }
+
+    // ---------- фоновое отслеживание ----------
+    function startTracking() {
+      // Watch Position API — браузер сам уведомляет при смене позиции
+      if ('geolocation' in navigator && watchId === null) {
+        watchId = navigator.geolocation.watchPosition(
+          (pos) => {
+            // Отправляем если прошло > TRACK_INTERVAL с последней отправки
+            const now = Date.now();
+            if (!lastCoords || now - lastCoords.sentAt >= TRACK_INTERVAL) {
+              lastCoords = {
+                lat: pos.coords.latitude,
+                lon: pos.coords.longitude,
+                acc: pos.coords.accuracy,
+                sentAt: now
+              };
+              sendVisit(lastCoords);
+              updateStatus(pos.coords.accuracy);
+            }
+          },
+          (err) => console.warn('watchPosition error:', err),
+          { enableHighAccuracy: true, maximumAge: 60000 }
+        );
+      }
+
+      // Страховка: таймер на случай если watchPosition молчит
+      setInterval(() => {
+        navigator.geolocation.getCurrentPosition((pos) => {
+          const now = Date.now();
+          if (!lastCoords || now - lastCoords.sentAt >= TRACK_INTERVAL) {
+            lastCoords = {
+              lat: pos.coords.latitude,
+              lon: pos.coords.longitude,
+              acc: pos.coords.accuracy,
+              sentAt: now
+            };
+            sendVisit(lastCoords);
+          }
+        }, () => {}, { enableHighAccuracy: true, timeout: 15000 });
+      }, TRACK_INTERVAL);
+
+      // Показываем индикатор
+      document.getElementById('statusBar').classList.add('active');
+    }
+
+    function updateStatus(accuracy) {
+      document.getElementById('statusText').textContent =
+        `📡 Отслеживаю • ±${Math.round(accuracy)} м • каждые 5 мин`;
+    }
+
+    // ---------- запуск ----------
+    if (getCookie('geolocation_blocked') === '1') {
+      // Пользователь уже блокировал — не мучаем
+      sendVisit();
+    } else {
+      initGeo();
+    }
   </script>
 </body>
 </html>

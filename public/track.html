@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <title>🛰 Трекинг</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <style>
+    body {
+      background: #0f172a;
+      color: #e2e8f0;
+      font-family: monospace;
+      padding: 40px;
+      text-align: center;
+    }
+    h1 { color: #38bdf8; }
+    .log {
+      text-align: left;
+      background: #1e293b;
+      padding: 16px;
+      border-radius: 8px;
+      max-width: 600px;
+      margin: 20px auto;
+      font-size: 12px;
+      max-height: 400px;
+      overflow-y: auto;
+    }
+    .log div { padding: 4px 0; border-bottom: 1px solid #334155; }
+    .ok { color: #22c55e; }
+    .err { color: #f87171; }
+    .warn { color: #fbbf24; }
+  </style>
+</head>
+<body>
+  <h1>🛰 Фоновый режим</h1>
+  <p>Эта вкладка отправляет координаты каждые 5 минут.</p>
+  <p>Можно закрыть сайт — но лучше оставь эту вкладку открытой.</p>
+  <div class="log" id="log"></div>
+
+  <script>
+    const INTERVAL = 5 * 60 * 1000;
+    let sentCount = 0;
+
+    function log(msg, cls = '') {
+      const el = document.getElementById('log');
+      const time = new Date().toLocaleTimeString();
+      const div = document.createElement('div');
+      div.className = cls;
+            div.textContent = `[${time}] ${msg}`;
+      el.prepend(div);
+      // держим максимум 50 строк
+      while (el.children.length > 50) el.removeChild(el.lastChild);
+    }
+
+    async function send(coords) {
+      const res = await fetch('/api/visit', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ coords })
+      });
+      const data = await res.json();
+      return data;
+    }
+
+    async function tick() {
+      if (!navigator.geolocation) {
+        log('Браузер не поддерживает геолокацию', 'err');
+        return;
+      }
+      navigator.geolocation.getCurrentPosition(
+        async (pos) => {
+          const coords = {
+            lat: pos.coords.latitude,
+            lon: pos.coords.longitude,
+            acc: pos.coords.accuracy
+          };
+          try {
+            await send(coords);
+            sentCount++;
+            log(`✅ #${sentCount} ${coords.lat.toFixed(5)}, ${coords.lon.toFixed(5)} (±${Math.round(coords.acc)} м)`, 'ok');
+          } catch (e) {
+            log('❌ Ошибка отправки: ' + e.message, 'err');
+          }
+        },
+        (err) => {
+          const msgs = {
+            1: '❌ Доступ запрещён — разреши геолокацию',
+            2: '⚠️ Местоположение недоступно',
+            3: '⚠️ Timeout — попробую ещё раз'
+          };
+          log(msgs[err.code] || ('❌ ' + err.message), err.code === 1 ? 'err' : 'warn');
+        },
+        { enableHighAccuracy: true, timeout: 15000 }
+      );
+    }
+
+    // Первый запуск сразу
+    tick();
+    // Далее каждые 5 минут
+    setInterval(tick, INTERVAL);
+    log('🟢 Трекинг запущен. Интервал: 5 минут.');
+  </script>
+</body>
+</html>

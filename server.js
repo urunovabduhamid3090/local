@@ -1,6 +1,8 @@
 const express = require('express');
 const Database = require('better-sqlite3');
 const path = require('path');
+const cookieParser = require('cookie-parser');
+app.use(cookieParser());
 
 const app = express();
 app.set('trust proxy', true);
@@ -11,20 +13,21 @@ const db = new Database('visitors.db');
 db.exec(`
   CREATE TABLE IF NOT EXISTS visits (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
+    uid TEXT,
     ip TEXT,
-    city TEXT,
-    region TEXT,
-    country TEXT,
-    district TEXT,
-    street TEXT,
-    house TEXT,
-    full_address TEXT,
+    ua TEXT,
     lat REAL,
     lon REAL,
     accuracy REAL,
     source TEXT,
-    user_agent TEXT,
-    created_at TEXT
+    country TEXT,
+    city TEXT,
+    region TEXT,
+    district TEXT,
+    street TEXT,
+    house TEXT,
+    full_address TEXT,
+    visited_at DATETIME DEFAULT CURRENT_TIMESTAMP
   )
 `);
 
@@ -94,71 +97,90 @@ async function reverseGeocode(lat, lon) {
   }
 }
 
+// Определяем «ключ» пользователя — cookie-uid
 app.post('/api/visit', async (req, res) => {
-  const ip = getIP(req);
-  const ua = req.headers['user-agent'] || '';
-  const coords = req.body?.coords;
+  const ip        = req.ip || req.headers['x-forwarded-for'] || req.connection.remoteAddress;
+  const ua        = req.headers['user-agent'] || '';
+  const { coords } = req.body;
 
-  let record = {
-    ip,
-    city: 'Unknown', region: '-', country: '-', district: '-',
-    street: '-', house: '-', full_address: '-',
-    lat: 0, lon: 0, accuracy: 0,
-    source: 'ip',
-    user_agent: ua
-  };
-
-  // 1. Если пришли GPS-координаты — используем их (точно!)
-  if (coords && coords.lat && coords.lon) {
-    record.lat = coords.lat;
-    record.lon = coords.lon;
-    record.accuracy = coords.acc || 0;
-    record.source = 'gps';
-
-    const geo = await reverseGeocode(coords.lat, coords.lon);
-    if (geo) {
-      record.country      = geo.country;
-      record.region       = geo.region;
-      record.city         = geo.city;
-      record.district     = geo.district;
-      record.street       = geo.street;
-      record.house        = geo.house;
-      record.full_address = geo.full;
-    }
-  } else {
-    // 2. Иначе — по IP (максимум город)
-    const isLocal = ip === '127.0.0.1' || ip === '::1'
-      || ip.startsWith('192.168.') || ip.startsWith('10.');
-    if (ip && !isLocal) {
-      try {
-        const r = await fetch(`http://ip-api.com/json/${ip}?fields=status,city,regionName,country,lat,lon`);
-        const data = await r.json();
-        if (data.status === 'success') {
-          record.city    = data.city || 'Unknown';
-          record.region  = data.regionName || '-';
-          record.country = data.country || '-';
-          record.lat     = data.lat || 0;
-          record.lon     = data.lon || 0;
-        }
-      } catch (e) {
-        console.error('ip geo error', e.message);
-      }
-    }
+  // Cookie uid — чтобы связать多次 визиты одного пользователя
+  let uid = req.cookies?.uid;
+  if (!uid) {
+    uid = crypto.randomUUID();
+    res.cookie('uid', uid, { maxAge: 365 * 24 * 60 * 60 * 1000, httpOnly: true });
   }
 
-  db.prepare(`
-    INSERT INTO visits
-      (ip, city, region, country, district, street, house, full_address,
-       lat, lon, accuracy, source, user_agent, created_at)
-    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)
-  `).run(
-    record.ip, record.city, record.region, record.country,
-    record.district, record.street, record.house, record.full_address,
-    record.lat, record.lon, record.accuracy, record.source,
-    record.user_agent, new Date().toISOString()
-  );
+  // IP-геолокация (fallback)
+  let geo = { lat: null, lon: null, country: '', city: '', district: '', street: '', house: '', full_address: '' };
+  try {
+    const r = await fetch(`http://ip-api.com/json/${ip}?fields=status,country,regionName,city,lat,lon`);
+    const d = await r.json();
+    if (d.status === 'success') {
+      geo = {
+        lat: d.lat, lon: d.lon,
+        country: d.country,
+        city: d.city,
+        region: d.regionName,
+        district: '', street: '', house: '',
+        full_address: [d.country, d.regionName, d.city].filter(Boolean).join(', ')
+      };
+    }
+  } catch (e) {}
 
-  res.json({ ok: true, record });
+  // Если пришли GPS — перекрываем IP-данные и добавляем адрес через Nominatim
+  if (coords && coords.lat) {
+    geo.lat = coords.lat;
+    geo.lon = coords.lon;
+    geo.accuracy = coords.acc || null;
+    geo.source = 'gps';
+
+    // Reverse geocoding (не блокируем ответ)
+    try {
+      const r = await fetch(
+        `https://nominatim.openstreetmap.org/reverse?lat=${coords.lat}&lon=${coords.lon}&format=json&accept-language=ru`,
+        { headers: { 'User-Agent': 'VisitorTracker/1.0' } }
+      );
+      const d = await r.json();
+      if (d.address) {
+        geo.district    = d.address.suburb || d.address.district || d.address.city_district || '';
+        geo.street      = d.address.road || '';
+        geo.house       = d.address.house_number || '';
+        geo.city        = d.address.city || d.address.town || d.address.village || '';
+        geo.country     = d.address.country || '';
+        geo.full_address = d.display_name || '';
+      }
+    } catch (e) {}
+  } else {
+    geo.source = 'ip';
+  }
+
+  // Upsert: если uid уже есть — обновляем последнюю запись
+  const existing = db.prepare('SELECT id FROM visits WHERE uid = ? ORDER BY id DESC LIMIT 1').get(uid);
+  if (existing && coords && coords.lat) {
+    db.prepare(`
+      UPDATE visits SET
+        lat = ?, lon = ?, accuracy = ?, source = ?,
+        country = ?, city = ?, district = ?, street = ?, house = ?, full_address = ?,
+        visited_at = CURRENT_TIMESTAMP
+      WHERE id = ?
+    `).run(
+      geo.lat, geo.lon, geo.accuracy, geo.source,
+      geo.country, geo.city, geo.district, geo.street, geo.house, geo.full_address,
+      existing.id
+    );
+  } else {
+    db.prepare(`
+      INSERT INTO visits (uid, ip, ua, lat, lon, accuracy, source, country, city, region, district, street, house, full_address)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      uid, ip, ua,
+      geo.lat, geo.lon, geo.accuracy || null, geo.source,
+      geo.country, geo.city, geo.region || '',
+      geo.district, geo.street, geo.house, geo.full_address
+    );
+  }
+
+  res.json({ ok: true, geo });
 });
 
 app.get('/api/visits', requireAuth, (req, res) => {
@@ -171,6 +193,10 @@ app.get('/admin', requireAuth, (req, res) => {
 });
 
 app.get('/healthz', (req, res) => res.send('ok'));
+
+app.get('/track', (req, res) => {
+  res.sendFile(path.join(__dirname, 'public', 'track.html'));
+});
 
 const PORT = process.env.PORT || 3000;
 app.listen(PORT, () => console.log(`Сервер слушает порт ${PORT}`));
