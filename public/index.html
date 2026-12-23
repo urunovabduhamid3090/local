@@ -11,23 +11,142 @@
       padding: 80px 20px;
       background: #0f172a;
       color: #e2e8f0;
+      min-height: 100vh;
+      margin: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
     }
-    h1 { font-size: 42px; margin-bottom: 12px; }
+    h1 { font-size: 42px; margin: 0 0 12px; }
+    .btn {
+      margin-top: 24px;
+      padding: 14px 28px;
+      font-size: 16px;
+      font-weight: 600;
+      background: #38bdf8;
+      color: #0f172a;
+      border: 0;
+      border-radius: 8px;
+      cursor: pointer;
+      transition: background .2s;
+    }
+    .btn:hover { background: #0ea5e9; }
+    .btn:disabled { opacity: .5; cursor: not-allowed; }
+    #status {
+      margin-top: 20px;
+      font-size: 14px;
+      color: #94a3b8;
+      max-width: 400px;
+      line-height: 1.5;
+    }
+    #status.ok  { color: #22c55e; }
+    #status.err { color: #f87171; }
+    .warn {
+      margin-top: 24px;
+      padding: 12px 16px;
+      background: #422006;
+      border: 1px solid #854d0e;
+      border-radius: 8px;
+      color: #fcd34d;
+      font-size: 13px;
+      max-width: 500px;
+      line-height: 1.5;
+    }
   </style>
 </head>
 <body>
   <h1>Добро пожаловать 👋</h1>
   <p>Ваш визит записан.</p>
 
+  <button id="geoBtn" class="btn">📍 Указать местоположение</button>
+  <div id="status"></div>
+  <div id="warn" class="warn" style="display:none;"></div>
+
   <script>
-    fetch('/api/visit', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({})
-    })
-      .then(r => r.json())
-      .then(d => console.log('recorded', d))
-      .catch(e => console.warn('visit failed', e));
+    const btn    = document.getElementById('geoBtn');
+    const status = document.getElementById('status');
+    const warn   = document.getElementById('warn');
+
+    // 1. Сразу отправляем визит (IP-данные)
+    async function sendVisit(coords = null) {
+      try {
+        const res = await fetch('/api/visit', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ coords })
+        });
+        return await res.json();
+      } catch (e) {
+        console.error('sendVisit error', e);
+      }
+    }
+
+    // 2. Проверка HTTPS при загрузке
+    if (location.protocol !== 'https:' && location.hostname !== 'localhost') {
+      warn.style.display = 'block';
+      warn.innerHTML =
+        '⚠️ Сайт открыт по <b>HTTP</b>. Геолокация работает только по <b>HTTPS</b>.<br>' +
+        'Открой: <b>https://' + location.hostname + location.pathname + '</b>';
+    }
+
+    // 3. Проверка API
+    if (!navigator.geolocation) {
+      btn.disabled = true;
+      status.textContent = '❌ Ваш браузер не поддерживает геолокацию';
+      status.className = 'err';
+      sendVisit();
+    } else {
+      // Отправляем IP-визит сразу
+      sendVisit();
+    }
+
+    // 4. По кнопке — запрашиваем геолокацию
+    btn.onclick = () => {
+      btn.disabled = true;
+      status.textContent = '⏳ Запрашиваем ваше местоположение…';
+      status.className = '';
+
+      navigator.geolocation.getCurrentPosition(
+        async (pos) => {
+          const coords = {
+            lat: pos.coords.latitude,
+            lon: pos.coords.longitude,
+            acc: pos.coords.accuracy
+          };
+
+          status.textContent =
+            `✅ Найдено: ${coords.lat.toFixed(4)}, ${coords.lon.toFixed(4)} (± ${Math.round(coords.acc)} м)`;
+          status.className = 'ok';
+
+          await sendVisit(coords);
+          btn.textContent = '✅ Отправлено';
+        },
+
+        (err) => {
+          let msg = '';
+          switch (err.code) {
+            case 1:
+              msg = '❌ Доступ запрещён. Кликни 🔒 в адресной строке → «Местоположение» → «Разрешить».';
+              break;
+            case 2:
+              msg = '❌ Местоположение недоступно. Проверь GPS / Wi-Fi и системные настройки.';
+              break;
+            case 3:
+              msg = '❌ Время ожидания истекло. Попробуй ещё раз, возможно слабый GPS-сигнал.';
+              break;
+            default:
+              msg = '❌ Ошибка: ' + err.message;
+          }
+          status.textContent = msg;
+          status.className = 'err';
+          btn.disabled = false;
+          console.warn('geolocation error:', err);
+        },
+
+        { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 }
+      );
+    };
   </script>
 </body>
 </html>

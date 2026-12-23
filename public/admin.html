@@ -4,7 +4,15 @@
   <meta charset="UTF-8">
   <title>Админка — посетители</title>
   <meta name="viewport" content="width=device-width, initial-scale=1">
+
+  <!-- Leaflet CSS -->
+  <link rel="stylesheet"
+        href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+        integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY="
+        crossorigin=""/>
+
   <style>
+    * { box-sizing: border-box; }
     body {
       font-family: -apple-system, system-ui, sans-serif;
       background: #0f172a;
@@ -12,83 +20,272 @@
       padding: 20px;
       margin: 0;
     }
-    h1 { margin-bottom: 16px; }
+    h1 { margin: 0 0 16px; }
+    .toolbar {
+      display: flex;
+      gap: 10px;
+      align-items: center;
+      margin-bottom: 16px;
+      flex-wrap: wrap;
+    }
     button {
       padding: 8px 16px;
-      margin-bottom: 16px;
       background: #38bdf8;
       border: 0;
       border-radius: 6px;
       cursor: pointer;
       font-weight: 600;
     }
+    button:hover { background: #0ea5e9; }
+    .legend {
+      display: flex;
+      gap: 16px;
+      font-size: 13px;
+      color: #94a3b8;
+    }
+    .legend span::before {
+      content: '● ';
+      font-size: 16px;
+    }
+    .legend .gps::before { color: #22c55e; }
+    .legend .ip::before  { color: #64748b; }
+
+    #map {
+      height: 420px;
+      border-radius: 10px;
+      margin-bottom: 24px;
+      border: 1px solid #334155;
+    }
+
+    .table-wrap {
+      overflow-x: auto;
+      border-radius: 10px;
+    }
     table {
       width: 100%;
       border-collapse: collapse;
       background: #1e293b;
+      min-width: 900px;
     }
     th, td {
       padding: 10px;
       border-bottom: 1px solid #334155;
-      font-size: 14px;
+      font-size: 13px;
       text-align: left;
+      vertical-align: top;
     }
     th { background: #334155; }
     tr:hover { background: #273449; }
     .flag { font-weight: bold; color: #38bdf8; }
-    .muted { color: #94a3b8; font-size: 12px; }
-    a { color: #38bdf8; }
-    @media (max-width: 700px) {
-      th, td { font-size: 12px; padding: 6px; }
+    .muted { color: #94a3b8; font-size: 11px; }
+    .badge {
+      display: inline-block;
+      padding: 2px 6px;
+      border-radius: 4px;
+      font-size: 11px;
+      font-weight: 600;
     }
+    .badge.gps { background: #16a34a; color: white; }
+    .badge.ip  { background: #64748b; color: white; }
+    a { color: #38bdf8; }
+
+    /* Кастомные маркеры */
+    .pin {
+      border-radius: 50%;
+      border: 2px solid white;
+      box-shadow: 0 0 8px rgba(0,0,0,.5);
+    }
+    .pin-gps { background: #22c55e; }
+    .pin-ip  { background: #64748b; }
+
+    .popup-title { font-weight: 700; margin-bottom: 4px; }
+    .popup-row { font-size: 12px; margin: 2px 0; }
+    .popup-row b { color: #0f172a; }
   </style>
 </head>
 <body>
+
   <h1>👥 Посетители</h1>
-  <button onclick="load()">Обновить</button>
-  <table>
-    <thead>
-      <tr>
-        <th>#</th>
-        <th>Время</th>
-        <th>IP</th>
-        <th>Страна</th>
-        <th>Город</th>
-        <th>Координаты</th>
-        <th>Устройство</th>
-      </tr>
-    </thead>
-    <tbody id="tbody"></tbody>
-  </table>
+
+  <div class="toolbar">
+    <button onclick="load()">🔄 Обновить</button>
+    <button onclick="fitMap()">🎯 Показать все точки</button>
+    <div class="legend">
+      <span class="gps">GPS (точно)</span>
+      <span class="ip">IP (приблизительно)</span>
+    </div>
+  </div>
+
+  <div id="map"></div>
+
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>#</th><th>Время</th><th>Источник</th><th>IP</th>
+          <th>Страна</th><th>Город / Район</th><th>Адрес</th>
+          <th>Координаты</th><th>Устройство</th>
+        </tr>
+      </thead>
+      <tbody id="tbody"></tbody>
+    </table>
+  </div>
+
+  <!-- Leaflet JS -->
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
+          integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo="
+          crossorigin=""></script>
 
   <script>
+    // --- Карта ---
+    const map = L.map('map').setView([55.7558, 37.6173], 4);
+
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      maxZoom: 19,
+      attribution: '© OpenStreetMap'
+    }).addTo(map);
+
+    const markersLayer = L.layerGroup().addTo(map);
+
+    // --- Хелперы ---
     function device(ua) {
       if (/Mobile|Android|iPhone/i.test(ua)) return '📱 Мобильный';
       if (/Tablet|iPad/i.test(ua)) return '📱 Планшет';
       return '💻 ПК';
     }
 
+    function address(r) {
+      const parts = [r.street, r.house].filter(x => x && x !== '-');
+      if (parts.length) return parts.join(', ');
+      return r.full_address && r.full_address !== '-' ? r.full_address : '—';
+    }
+
+    function makeIcon(source) {
+      return L.divIcon({
+        className: '',
+        html: `<div class="pin pin-${source === 'gps' ? 'gps' : 'ip'}"
+                    style="width:14px;height:14px;"></div>`,
+        iconSize: [14, 14],
+        iconAnchor: [7, 7],
+        popupAnchor: [0, -8]
+      });
+    }
+
+    function popupContent(r) {
+      const time = new Date(r.created_at).toLocaleString('ru-RU');
+      const addr = address(r);
+      return `
+        <div style="color:#0f172a;min-width:200px;font-family:sans-serif;">
+          <div class="popup-title">Визит #${r.id}</div>
+          <div class="popup-row"><b>Время:</b> ${time}</div>
+          <div class="popup-row"><b>Источник:</b> ${r.source === 'gps' ? '🟢 GPS' : '⚪ IP'}</div>
+          <div class="popup-row"><b>Страна:</b> ${r.country}</div>
+          <div class="popup-row"><b>Город:</b> ${r.city}</div>
+          ${r.district && r.district !== '-' ? `<div class="popup-row"><b>Район:</b> ${r.district}</div>` : ''}
+          ${addr !== '—' ? `<div class="popup-row"><b>Адрес:</b> ${addr}</div>` : ''}
+          <div class="popup-row"><b>IP:</b> ${r.ip || '—'}</div>
+          ${r.accuracy ? `<div class="popup-row"><b>Точность:</b> ± ${Math.round(r.accuracy)} м</div>` : ''}
+        </div>
+      `;
+    }
+
+    let lastCount = 0;
+    let userMovedMap = false;
+
+    map.on('dragstart', () => { userMovedMap = true; });
+
+    function renderMarkers(rows) {
+      markersLayer.clearLayers();
+
+      let points = [];
+
+      rows.forEach(r => {
+        if (!r.lat || !r.lon) return;
+
+        // У IP-точек координаты обычно в центре города — выносим чуть-чуть, чтобы не слипались
+        let color = r.source === 'gps' ? 'gps' : 'ip';
+
+        const marker = L.marker([r.lat, r.lon], {
+          icon: makeIcon(r.source),
+          zIndexOffset: r.source === 'gps' ? 1000 : 0
+        })
+          .bindPopup(popupContent(r));
+
+        // Клик по маркеру — подсвечиваем строку в таблице
+        marker.on('click', () => {
+          const row = document.getElementById('row-' + r.id);
+          if (row) {
+            row.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            row.style.background = '#3b82f6';
+            setTimeout(() => row.style.background = '', 1500);
+          }
+        });
+
+        markersLayer.addLayer(marker);
+        points.push([r.lat, r.lon]);
+      });
+
+      // Автоцентрирование только при первом рендере или если пользователь не двигал карту
+      if (!userMovedMap && points.length) {
+        fitMap();
+      }
+    }
+
+    function fitMap() {
+      const layers = markersLayer.getLayers();
+      if (!layers.length) return;
+
+      const group = L.featureGroup(layers);
+      const bounds = group.getBounds();
+      if (bounds.isValid()) {
+        map.fitBounds(bounds.pad(0.2), { maxZoom: 14 });
+        userMovedMap = false;
+      }
+    }
+
     async function load() {
       const res = await fetch('/api/visits', { credentials: 'include' });
       if (!res.ok) {
         document.getElementById('tbody').innerHTML =
-          '<tr><td colspan="7">Ошибка загрузки</td></tr>';
+          '<tr><td colspan="9">Ошибка загрузки</td></tr>';
         return;
       }
       const rows = await res.json();
+
+      // Таблица
       document.getElementById('tbody').innerHTML = rows.map(r => `
-        <tr>
+        <tr id="row-${r.id}">
           <td>${r.id}</td>
           <td class="muted">${new Date(r.created_at).toLocaleString('ru-RU')}</td>
+          <td><span class="badge ${r.source === 'gps' ? 'gps' : 'ip'}">${r.source === 'gps' ? 'GPS' : 'IP'}</span></td>
           <td>${r.ip || '—'}</td>
           <td class="flag">${r.country}</td>
-          <td>${r.city}${r.region && r.region !== '-' ? ', ' + r.region : ''}</td>
+          <td>${r.city}${r.district && r.district !== '-' ? '<br><span class="muted">' + r.district + '</span>' : ''}</td>
+          <td>${address(r)}</td>
           <td>${r.lat
-            ? `<a href="https://www.google.com/maps?q=${r.lat},${r.lon}" target="_blank">${r.lat.toFixed(3)}, ${r.lon.toFixed(3)}</a>`
+            ? `<a href="https://www.google.com/maps?q=${r.lat},${r.lon}" target="_blank">${r.lat.toFixed(4)}, ${r.lon.toFixed(4)}</a>${r.accuracy ? '<br><span class="muted">± ' + Math.round(r.accuracy) + ' м</span>' : ''}`
             : '—'}</td>
           <td class="muted">${device(r.user_agent)}</td>
         </tr>
-      `).join('') || '<tr><td colspan="7">Пока пусто</td></tr>';
+      `).join('') || '<tr><td colspan="9">Пока пусто</td></tr>';
+
+      // Метки на карте
+      renderMarkers(rows);
+
+      // Клик по строке → центрируем карту на точке
+      rows.forEach(r => {
+        if (!r.lat || !r.lon) return;
+        const row = document.getElementById('row-' + r.id);
+        if (row) {
+          row.style.cursor = 'pointer';
+          row.onclick = () => {
+            userMovedMap = true;
+            map.setView([r.lat, r.lon], r.source === 'gps' ? 17 : 11);
+          };
+        }
+      });
+
+      lastCount = rows.length;
     }
 
     load();
