@@ -1,0 +1,4 @@
+node_modules/
+visitors.db
+.env
+.DS_Store

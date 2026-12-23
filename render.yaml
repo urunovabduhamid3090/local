@@ -1,0 +1,15 @@
+services:
+  - type: web
+    name: visitor-tracker
+    runtime: node
+    plan: free
+    buildCommand: npm install
+    startCommand: npm start
+    envVars:
+      - key: ADMIN_USER
+        value: admin
+      - key: ADMIN_PASS
+        sync: false   # зададим вручную в панели Render
+      - key: NODE_VERSION
+        value: 20.11.1
+    healthCheckPath: /healthz

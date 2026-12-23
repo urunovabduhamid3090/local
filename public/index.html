@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <title>Главная</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <style>
+    body {
+      font-family: -apple-system, system-ui, sans-serif;
+      text-align: center;
+      padding: 80px 20px;
+      background: #0f172a;
+      color: #e2e8f0;
+    }
+    h1 { font-size: 42px; margin-bottom: 12px; }
+  </style>
+</head>
+<body>
+  <h1>Добро пожаловать 👋</h1>
+  <p>Ваш визит записан.</p>
+
+  <script>
+    fetch('/api/visit', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({})
+    })
+      .then(r => r.json())
+      .then(d => console.log('recorded', d))
+      .catch(e => console.warn('visit failed', e));
+  </script>
+</body>
+</html>

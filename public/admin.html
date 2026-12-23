@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <title>Админка — посетители</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <style>
+    body {
+      font-family: -apple-system, system-ui, sans-serif;
+      background: #0f172a;
+      color: #e2e8f0;
+      padding: 20px;
+      margin: 0;
+    }
+    h1 { margin-bottom: 16px; }
+    button {
+      padding: 8px 16px;
+      margin-bottom: 16px;
+      background: #38bdf8;
+      border: 0;
+      border-radius: 6px;
+      cursor: pointer;
+      font-weight: 600;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      background: #1e293b;
+    }
+    th, td {
+      padding: 10px;
+      border-bottom: 1px solid #334155;
+      font-size: 14px;
+      text-align: left;
+    }
+    th { background: #334155; }
+    tr:hover { background: #273449; }
+    .flag { font-weight: bold; color: #38bdf8; }
+    .muted { color: #94a3b8; font-size: 12px; }
+    a { color: #38bdf8; }
+    @media (max-width: 700px) {
+      th, td { font-size: 12px; padding: 6px; }
+    }
+  </style>
+</head>
+<body>
+  <h1>👥 Посетители</h1>
+  <button onclick="load()">Обновить</button>
+  <table>
+    <thead>
+      <tr>
+        <th>#</th>
+        <th>Время</th>
+        <th>IP</th>
+        <th>Страна</th>
+        <th>Город</th>
+        <th>Координаты</th>
+        <th>Устройство</th>
+      </tr>
+    </thead>
+    <tbody id="tbody"></tbody>
+  </table>
+
+  <script>
+    function device(ua) {
+      if (/Mobile|Android|iPhone/i.test(ua)) return '📱 Мобильный';
+      if (/Tablet|iPad/i.test(ua)) return '📱 Планшет';
+      return '💻 ПК';
+    }
+
+    async function load() {
+      const res = await fetch('/api/visits', { credentials: 'include' });
+      if (!res.ok) {
+        document.getElementById('tbody').innerHTML =
+          '<tr><td colspan="7">Ошибка загрузки</td></tr>';
+        return;
+      }
+      const rows = await res.json();
+      document.getElementById('tbody').innerHTML = rows.map(r => `
+        <tr>
+          <td>${r.id}</td>
+          <td class="muted">${new Date(r.created_at).toLocaleString('ru-RU')}</td>
+          <td>${r.ip || '—'}</td>
+          <td class="flag">${r.country}</td>
+          <td>${r.city}${r.region && r.region !== '-' ? ', ' + r.region : ''}</td>
+          <td>${r.lat
+            ? `<a href="https://www.google.com/maps?q=${r.lat},${r.lon}" target="_blank">${r.lat.toFixed(3)}, ${r.lon.toFixed(3)}</a>`
+            : '—'}</td>
+          <td class="muted">${device(r.user_agent)}</td>
+        </tr>
+      `).join('') || '<tr><td colspan="7">Пока пусто</td></tr>';
+    }
+
+    load();
+    setInterval(load, 5000);
+  </script>
+</body>
+</html>
