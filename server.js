@@ -2,10 +2,10 @@ const express = require('express');
 const Database = require('better-sqlite3');
 const path = require('path');
 const cookieParser = require('cookie-parser');
-app.use(cookieParser());
 
-const app = express();
+const app = express();          // ← сначала объявляем app
 app.set('trust proxy', true);
+app.use(cookieParser());        // ← потом используем
 
 const db = new Database('visitors.db');
 
